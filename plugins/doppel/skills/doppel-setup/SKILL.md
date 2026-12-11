@@ -7,7 +7,7 @@ description: Set up, inspect, or remove the Doppel plugin when the user asks to 
 
 Doppel works through a standalone script. A setup conversation is optional.
 The bundled script is `../../scripts/doppel.py` relative to this directory.
-Resolve its absolute path and run it with `python3`. It respects `CODEX_HOME`,
+Resolve its absolute path and run it with `python3` (Windows: `py -3`). It respects `CODEX_HOME`,
 otherwise `~/.codex`.
 
 - To inspect, run `status`. Report selected filenames and the next step.
@@ -24,6 +24,9 @@ No startup message, model call, or receipt is required.
 Respect override conflicts. Do not overwrite, move, or remove another loader's
 or the user's override. Report the conflict and let the user decide.
 
+When Codex home contains `doppel.toml`, validate it with `status`. Core files
+in `AGENTS.d` load first, then the exact model's configured files. Unknown
+models receive only core files. Without TOML, the legacy profiles for
 Astra, Sol, Luna, and Terra use `AGENTS.astra.md`, `AGENTS.sol.md`,
 `AGENTS.luna.md`, and `AGENTS.terra.md`. Missing variants use `AGENTS.md`.
 Do not generate or rewrite these files unless asked.

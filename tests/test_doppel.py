@@ -49,6 +49,60 @@ class DoppelTests(unittest.TestCase):
         with patch.object(module, "check_hooks"):
             module.enable(self.home)
 
+    def test_plan_uses_only_selected_files_and_preserves_unicode(self):
+        root = self.home / "AGENTS.d"
+        root.mkdir()
+        for name in ("base", "shared", "custom"):
+            (root / f"{name}.md").write_text(name + " \u4e2d", encoding="utf-8")
+        (self.home / "doppel.toml").write_text(
+            '[core]\ninclude=["base.md"]\n[models."new.model"]\n'
+            'include=["shared.md","base.md","custom.md"]\n',
+            encoding="utf-8",
+        )
+        self.activate()
+        status = json.loads(self.command("status").stdout)
+        self.assertEqual(
+            status["selection"]["new.model"],
+            [str(root / f"{n}.md") for n in ("base", "shared", "custom")],
+        )
+        context = self.hook("new.model", "SubagentStart")["hookSpecificOutput"][
+            "additionalContext"
+        ]
+        self.assertTrue(
+            context.endswith("base \u4e2d\n\nshared \u4e2d\n\ncustom \u4e2d")
+        )
+        (root / "custom.md").unlink()
+        unknown = self.hook("other")["hookSpecificOutput"]["additionalContext"]
+        self.assertTrue(unknown.endswith("base \u4e2d"))
+        self.command(
+            "hook",
+            {"hook_event_name": "SessionStart", "model": "new.model"},
+            success=False,
+        )
+        self.command("disable")
+        self.assertTrue((self.home / "doppel.toml").exists())
+
+    def test_invalid_plan_never_activates_or_reads_outside_the_root(self):
+        root = self.home / "AGENTS.d"
+        root.mkdir()
+        (root / "core.md").write_bytes(b"x" * module.MAX_BYTES)
+        (root / "extra.md").touch()
+        for config in (
+            'include = ["../AGENTS.md"]',
+            'include = ["missing.md"]',
+            'include = ["core.md", "extra.md"]',
+            'include = "core.md"',
+            "include = []",
+            'include = ["core.md"]' + '\n[models."new.model"]\ninclude=["missing.md"]',
+        ):
+            with self.subTest(config=config):
+                (self.home / "doppel.toml").write_text(
+                    "[core]\n" + config, encoding="utf-8"
+                )
+                with self.assertRaises(ValueError):
+                    self.activate()
+                self.assertFalse((self.home / "AGENTS.override.md").exists())
+
     def test_activation_requires_both_hooks_enabled_and_currently_trusted(self):
         trusted = [
             {

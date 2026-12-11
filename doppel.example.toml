@@ -1,0 +1,9 @@
+# Copy to CODEX_HOME/doppel.toml. Paths are relative to CODEX_HOME/AGENTS.d.
+[core]
+include = ["principles.md", "git.md"]
+
+[models."gpt-6.3-astra"]
+include = ["astra.md", "astra-6.3.md"]
+
+[models."gpt-6.2-astra"]
+include = ["astra.md", "astra-6.2.md"]

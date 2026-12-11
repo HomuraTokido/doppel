@@ -13,7 +13,7 @@ instructions, review where you want those instructions to live before moving
 or changing it.
 
 **Instructions missing?** Check that both hooks are enabled and trusted in
-`/hooks`, and that `python3` is available to Codex. Run `./doppel status`.
+`/hooks`, and that `python3` (Windows: `py -3`) is available to Codex. Run the status command.
 After updating the plugin, review any changed hooks and start a new session.
 
 **Removed the plugin before disabling it?** Run `./doppel disable`. The script
@@ -23,9 +23,11 @@ override, review it yourself before removing anything.
 
 ## Commands
 
-The download is a standalone Python script, also bundled in the plugin. No
-Python packages are required. You can run it with `python3 doppel` if you do
-not want to make it executable.
+Here `./doppel` stands for `python3 plugins/doppel/scripts/doppel.py` from
+the checkout. Use `py -3` instead of `python3` on Windows. TOML requires
+Python 3.11+ or the `tomli` package on Python 3.9 and 3.10. The default
+marketplace source is `HomuraTokido/doppel`. Use the local source option
+below for unpublished changes.
 
 ```sh
 ./doppel setup
@@ -51,7 +53,16 @@ a local checkout. Set `DOPPEL_CODEX` to use a specific Codex executable.
 
 ## File selection
 
-Doppel maps `gpt-6-astra` to `AGENTS.astra.md`, `gpt-5.6-sol` to `AGENTS.sol.md`,
+With `doppel.toml` in Codex home, `[core]` requires a nonempty include list.
+Optional `[models."exact-model-id"]` sections append their files in order.
+Quote dotted IDs. Paths are relative to `AGENTS.d` in Codex home.
+Use UTF-8 Markdown. Absolute paths, parent traversal, links resolving
+outside that directory and unknown settings are rejected. The first occurrence
+of a resolved path wins. The config and each combined selection (including
+blank line separators) have separate 64 KiB limits. Run `status` to validate
+all selections before activation. A broken selection fails explicitly.
+
+Without `doppel.toml`, Doppel maps `gpt-6-astra` to `AGENTS.astra.md`, `gpt-5.6-sol` to `AGENTS.sol.md`,
 `gpt-5.6-luna` to `AGENTS.luna.md`, and `gpt-5.6-terra` to `AGENTS.terra.md`.
 A missing variant falls back to `AGENTS.md`. Other models also use `AGENTS.md`.
 
@@ -66,7 +77,7 @@ after changing models or editing files.
 
 Codex prefers global `AGENTS.override.md` over `AGENTS.md`. Doppel creates a
 fixed override, then uses `SessionStart` and `SubagentStart` hooks to read the
-selected file. Concurrent sessions never swap shared files on disk. Project
+selected files. Concurrent sessions never swap shared files on disk. Project
 instructions continue to load normally.
 
 Hooks inject developer context, not native AGENTS messages. Doppel tells the
@@ -82,8 +93,9 @@ instructions. Existing conversation history may contain another model's
 instructions. Codex's internal system agents do not receive these startup
 hooks and are not covered.
 
-Tested on macOS and Linux with Codex CLI 0.153.2. Windows, the desktop app, and
-remote executor setups have not been verified.
+Windows setup looks for codex.exe on PATH or in the npm installation.
+Set `DOPPEL_CODEX` to its absolute path for other layouts. Desktop and
+remote executor setups are unverified.
 
 Doppel's hooks make no network requests and collect no telemetry. Setup uses
 the Codex CLI to download the plugin from GitHub. Your selected instructions

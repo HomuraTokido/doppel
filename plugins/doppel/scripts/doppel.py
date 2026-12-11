@@ -1,18 +1,37 @@
 #!/usr/bin/env python3
-"""Doppel selects one global instructions file through stock Codex startup hooks."""
+"""Doppel loads shared and model-specific instructions through stock Codex startup hooks."""
 
 import argparse
 import json
 import os
 from pathlib import Path
 import queue
+import shutil
 import subprocess
 import sys
 import threading
 import time
 
 
-MODEL_FILES = {
+def codex_binary():
+    explicit = os.environ.get("DOPPEL_CODEX")
+    if explicit or os.name != "nt":
+        return explicit or "codex"
+    native = shutil.which("codex.exe")
+    if native:
+        return native
+    # npm installs a .cmd shim. Start the native child directly for app-server I/O.
+    shim = shutil.which("codex.cmd")
+    if shim:
+        npm = Path(shim).parent / "node_modules/@openai/codex"
+        for root in (npm / "node_modules/@openai", npm.parent):
+            for exe in root.glob("codex-win32-*/vendor/*/bin/codex.exe"):
+                return str(exe)
+    raise ValueError("Set DOPPEL_CODEX to the full path of codex.exe.")
+
+
+# Only used for unconfigured v0.3 installations. Configured models never inherit these.
+LEGACY_DEFAULTS = {
     "gpt-5.6-sol": "AGENTS.sol.md",
     "gpt-6-astra": "AGENTS.astra.md",
     "gpt-5.6-luna": "AGENTS.luna.md",
@@ -40,10 +59,11 @@ def codex_home():
 
 def codex_command(home, *args):
     result = subprocess.run(
-        [os.environ.get("DOPPEL_CODEX", "codex"), *args],
+        [codex_binary(), *args],
         env={**os.environ, "CODEX_HOME": str(home)},
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=60,
     )
     if result.returncode:
@@ -54,12 +74,13 @@ def codex_command(home, *args):
 def codex_request(home, method, params):
     """Use the local app-server protocol without creating a model session."""
     with subprocess.Popen(
-        [os.environ.get("DOPPEL_CODEX", "codex"), "app-server"],
+        [codex_binary(), "app-server"],
         env={**os.environ, "CODEX_HOME": str(home)},
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
+        encoding="utf-8",
     ) as process:
         lines = queue.Queue()
 
@@ -72,7 +93,7 @@ def codex_request(home, method, params):
         reader.start()
         try:
             requests = [
-                ("initialize", {"clientInfo": {"name": "doppel", "version": "0.3.0"}}),
+                ("initialize", {"clientInfo": {"name": "doppel", "version": "0.4.0"}}),
                 (method, params),
             ]
             for request_id, (request_method, request_params) in enumerate(requests):
@@ -101,6 +122,7 @@ def codex_request(home, method, params):
                         break
             return response["result"]
         finally:
+            process.stdin.close()
             process.terminate()
             try:
                 process.wait(timeout=10)
@@ -138,21 +160,100 @@ def override_state(home):
         return "disabled"
 
 
-def select_instructions(home, model):
-    """Missing variants fall back. Existing empty variants deliberately select nothing."""
-    names = [MODEL_FILES[model]] if model in MODEL_FILES else []
-    names.append("AGENTS.md")
+def include_paths(root, section, label):
+    if not isinstance(section, dict) or set(section) != {"include"}:
+        raise ValueError(f"{label} must contain only an include list")
+    names = section["include"]
+    if not isinstance(names, list) or (label == "core" and not names):
+        raise ValueError(f"Invalid {label}.include list")
+    paths = []
     for name in names:
-        path = home / name
+        if not isinstance(name, str) or not name.strip() or ":" in name:
+            raise ValueError(f"Invalid path in {label}.include")
+        item = Path(name.replace("\\", "/"))
+        if item.anchor or ".." in item.parts or item.suffix.lower() != ".md":
+            raise ValueError(f"Expected a relative Markdown path in {label}.include")
+        path = (root / item).resolve()
+        if not path.is_relative_to(root) or path.suffix.lower() != ".md":
+            raise ValueError(f"Expected Markdown inside AGENTS.d: {name}")
+        paths.append(path)
+    return paths
+
+
+def load_plan(home):
+    """Return core and per-model paths. None denotes the upstream fallback policy."""
+    config = home / "doppel.toml"
+    try:
+        with config.open("rb") as stream:
+            raw = stream.read(MAX_BYTES + 1)
+    except FileNotFoundError:
+        if config.is_symlink():
+            raise
+        return None, {model: [home / name] for model, name in LEGACY_DEFAULTS.items()}
+    if len(raw) > MAX_BYTES:
+        raise ValueError("doppel.toml exceeds 64 KiB")
+    try:
+        import tomllib
+    except ImportError:
         try:
-            with path.open("rb") as source:
-                contents = source.read(MAX_BYTES + 1)
+            import tomli as tomllib
+        except ImportError:
+            raise ValueError("doppel.toml needs Python 3.11+ or tomli") from None
+    data = tomllib.loads(raw.decode("utf-8-sig"))
+    models = data.get("models", {})
+    if set(data) - {"core", "models"} or not isinstance(models, dict):
+        raise ValueError("Expected [core] and optional [models] in doppel.toml")
+    root = (home / "AGENTS.d").resolve()
+    core = include_paths(root, data.get("core"), "core")
+    variants = {}
+    for model, section in models.items():
+        if not model or any(c.isspace() for c in model):
+            raise ValueError("Invalid model name")
+        variants[model] = include_paths(root, section, f"models.{model}")
+    return core, variants
+
+
+def select_instructions(home, model, plan):
+    core, variants = plan
+    files = variants.get(model, [])
+    legacy = core is None
+    candidates = files + [home / "AGENTS.md"] if legacy else core + files
+    paths, chunks = [], []
+    remaining = MAX_BYTES
+    for path in dict.fromkeys(candidates):
+        if not legacy and not path.is_file():
+            raise ValueError(f"Missing Markdown file: {path}")
+        if chunks:
+            remaining -= 2
+            if remaining < 0:
+                raise ValueError("Instructions exceed 64 KiB")
+        try:
+            with path.open("rb") as stream:
+                content = stream.read(remaining + 1)
         except FileNotFoundError:
-            continue
-        if len(contents) > MAX_BYTES:
-            raise ValueError(f"{path} exceeds the {MAX_BYTES}-byte instruction limit")
-        return path, contents.decode("utf-8")
-    return None, ""
+            if legacy:
+                continue
+            raise
+        remaining -= len(content)
+        if remaining < 0:
+            raise ValueError(f"Instructions exceed 64 KiB at {path}")
+        paths.append(str(path))
+        chunks.append(content.decode("utf-8-sig"))
+        if legacy:
+            break
+    return paths, "\n\n".join(chunks)
+
+
+def selections(home):
+    plan = load_plan(home)
+    core, variants = plan
+    result = {}
+    for model in [*variants, None]:
+        paths, _ = select_instructions(home, model, plan)
+        result[model if model is not None else "other models"] = (
+            paths if core is not None else next(iter(paths), None)
+        )
+    return result
 
 
 def run_hook(home, event):
@@ -173,8 +274,8 @@ def run_hook(home, event):
                 else "Doppel found an existing AGENTS.override.md. Run status to review the conflict."
             )
         }
-    path, instructions = select_instructions(home, model)
-    source = str(path) if path else "none (no matching file or AGENTS.md)"
+    paths, instructions = select_instructions(home, model, load_plan(home))
+    source = ", ".join(paths) if paths else "none (no matching file or AGENTS.md)"
     context = (
         f"# Doppel global instructions\nModel: {model}\nSource: {source}\n\n"
         "These are the selected global instructions for this agent. "
@@ -192,8 +293,7 @@ def enable(home):
             "Existing AGENTS.override.md is not owned by Doppel. It was not changed."
         )
     check_hooks(home)
-    for model in (*MODEL_FILES, "default"):
-        select_instructions(home, model)
+    selections(home)
     if state == "disabled":
         # Exclusive creation also refuses dangling symlinks and concurrent replacements.
         with (home / "AGENTS.override.md").open("x", encoding="utf-8") as output:
@@ -206,6 +306,7 @@ def setup(home, source):
         raise ValueError(
             "Existing AGENTS.override.md belongs to another loader or was edited. It was not changed."
         )
+    selections(home)
     # Keep native fallback available while an update waits for renewed approval.
     disable(home)
     print(codex_command(home, "plugin", "marketplace", "add", source).strip())
@@ -215,9 +316,10 @@ def setup(home, source):
     print(f"Installed Doppel {installed['version']}.")
     helper = Path(installed["installedPath"]) / "scripts/doppel.py"
     result = subprocess.run(
-        [sys.executable, str(helper), "enable", "--home", str(home)],
+        [sys.executable, "-X", "utf8", str(helper), "enable", "--home", str(home)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=60,
     )
     if result.returncode:
@@ -243,10 +345,7 @@ def disable(home):
 
 
 def status(home):
-    selected = {}
-    for model in (*MODEL_FILES, "other models"):
-        path, _ = select_instructions(home, model)
-        selected[model] = str(path) if path else None
+    selected = selections(home)
     state = override_state(home)
     if state == "conflict":
         next_step = (
@@ -273,7 +372,7 @@ def main():
         "command", choices=("setup", "hook", "enable", "status", "disable", "uninstall")
     )
     parser.add_argument(
-        "--source", help="Marketplace source for setup (default: approveplz/doppel)"
+        "--source", help="Marketplace source for setup (default: HomuraTokido/doppel)"
     )
     parser.add_argument(
         "--home",
@@ -295,7 +394,7 @@ def main():
                 raise ValueError("Hook input exceeds 64 KiB")
             result = run_hook(home, json.loads(raw))
         elif args.command == "setup":
-            result = setup(home, args.source or "approveplz/doppel")
+            result = setup(home, args.source or "HomuraTokido/doppel")
         else:
             result = {
                 "enable": enable,

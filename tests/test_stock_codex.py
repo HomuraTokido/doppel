@@ -218,6 +218,37 @@ class StockCodexTests(unittest.TestCase):
             },
         )
 
+    def test_configured_core_and_exact_model_in_stock_requests(self):
+        root = self.home / "AGENTS.d"
+        root.mkdir()
+        for name, value in (
+            ("first", "CORE_ONE"),
+            ("second", "CORE_TWO"),
+            ("family", "FAMILY_ONLY"),
+            ("version", "VERSION_ONLY"),
+        ):
+            (root / f"{name}.md").write_text(value, encoding="utf-8")
+        (self.home / "doppel.toml").write_text(
+            '[core]\ninclude=["first.md","second.md"]\n'
+            '[models."gpt-6.3-astra"]\ninclude=["family.md","first.md","version.md"]\n',
+            encoding="utf-8",
+        )
+        self.approve_hooks()
+        self.run_helper("enable")
+        for model in ("gpt-6.3-astra", "gpt-6-astra"):
+            text = json.dumps(self.turn(model)["input"])
+            self.assertEqual(text.count("CORE_ONE"), 1)
+            self.assertLess(text.index("CORE_ONE"), text.index("CORE_TWO"))
+            self.assertIn("PROJECT_SENTINEL", text)
+            self.assertNotIn("ASTRA_SENTINEL", text)
+            self.assertNotIn("FALLBACK_SENTINEL", text)
+            if model == "gpt-6.3-astra":
+                self.assertLess(text.index("CORE_TWO"), text.index("FAMILY_ONLY"))
+                self.assertLess(text.index("FAMILY_ONLY"), text.index("VERSION_ONLY"))
+            else:
+                self.assertNotIn("FAMILY_ONLY", text)
+                self.assertNotIn("VERSION_ONLY", text)
+
     def test_actual_requests_select_one_global_file_and_keep_project_instructions(self):
         initial = self.turn("gpt-6-astra")
         self.assertIn("FALLBACK_SENTINEL", json.dumps(initial["input"]))
