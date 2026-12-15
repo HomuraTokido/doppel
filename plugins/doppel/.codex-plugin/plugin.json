@@ -1,6 +1,6 @@
 {
   "name": "doppel",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Load core Markdown files followed by model-specific instructions from doppel.toml. Preserve upstream selection when unconfigured.",
   "author": {
     "name": "Alan Zhang"

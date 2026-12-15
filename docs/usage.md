@@ -73,6 +73,25 @@ error rather than silently selecting the fallback.
 Instructions load at agent startup, not on every turn. Start a new session
 after changing models or editing files.
 
+## Local daybook
+
+Doppel 0.5+ accepts a top-level boolean `daybook` in `doppel.toml`. Set it to
+`true` before the first table to opt in. Older versions reject this option.
+The default is off, including when no TOML file exists.
+
+On each `SessionStart`, Doppel reads the current `daybook.md` directly from
+Codex home. It adds a separate block after all instruction files, including
+for models with no specific profile. Entries are labeled as historical notes
+and markup is escaped. The text becomes visible to the model in every project
+using that home. Include only information appropriate for those sessions.
+The `SubagentStart` hook never adds the daybook. A child can still inherit
+prior conversation context from its parent.
+
+Doppel never creates or updates this file. Missing or blank files add nothing.
+Links, non-regular files, read errors, invalid UTF-8 or insufficient space
+in the 64 KiB selection budget cause a warning and omit only the daybook.
+`status` shows the configured path as `session_daybook`, without the contents.
+
 ## How it works and limits
 
 Codex prefers global `AGENTS.override.md` over `AGENTS.md`. Doppel creates a

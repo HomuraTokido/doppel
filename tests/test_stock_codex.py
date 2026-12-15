@@ -229,14 +229,18 @@ class StockCodexTests(unittest.TestCase):
         ):
             (root / f"{name}.md").write_text(value, encoding="utf-8")
         (self.home / "doppel.toml").write_text(
-            '[core]\ninclude=["first.md","second.md"]\n'
+            'daybook = true\n[core]\ninclude=["first.md","second.md"]\n'
             '[models."gpt-6.3-astra"]\ninclude=["family.md","first.md","version.md"]\n',
             encoding="utf-8",
         )
         self.approve_hooks()
         self.run_helper("enable")
         for model in ("gpt-6.3-astra", "gpt-6-astra"):
+            note = f"DAYBOOK_FOR_{model}_ONLY"
+            (self.home / "daybook.md").write_text(note, encoding="utf-8")
             text = json.dumps(self.turn(model)["input"])
+            self.assertEqual(text.count("DAYBOOK_FOR_"), 1)
+            self.assertLess(text.index("CORE_TWO"), text.index(note))
             self.assertEqual(text.count("CORE_ONE"), 1)
             self.assertLess(text.index("CORE_ONE"), text.index("CORE_TWO"))
             self.assertIn("PROJECT_SENTINEL", text)
@@ -245,6 +249,7 @@ class StockCodexTests(unittest.TestCase):
             if model == "gpt-6.3-astra":
                 self.assertLess(text.index("CORE_TWO"), text.index("FAMILY_ONLY"))
                 self.assertLess(text.index("FAMILY_ONLY"), text.index("VERSION_ONLY"))
+                self.assertLess(text.index("VERSION_ONLY"), text.index(note))
             else:
                 self.assertNotIn("FAMILY_ONLY", text)
                 self.assertNotIn("VERSION_ONLY", text)

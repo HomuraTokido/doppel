@@ -1,4 +1,7 @@
 # Copy to CODEX_HOME/doppel.toml. Paths are relative to CODEX_HOME/AGENTS.d.
+# Optional, SessionStart only. Reads CODEX_HOME/daybook.md as historical notes.
+# daybook = true
+
 [core]
 include = ["principles.md", "git.md"]
 

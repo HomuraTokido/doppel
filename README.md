@@ -27,6 +27,11 @@ receive just the two core files. With a config, Doppel replaces global
 Project instructions still load. Without a config, the original
 [selection rules](docs/usage.md#file-selection) apply.
 
+For a local daybook, add `daybook = true` **above** `[core]` in `doppel.toml`
+after upgrading to Doppel 0.5 or later. At SessionStart the model receives
+the contents of `$CODEX_HOME/daybook.md` as historical notes after the selected
+instructions. This is off by default. [Daybook details](docs/usage.md#local-daybook)
+
 ## Run from this checkout
 
 Use Codex CLI and Python 3.11+. In PowerShell on Windows:

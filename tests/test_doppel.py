@@ -82,6 +82,58 @@ class DoppelTests(unittest.TestCase):
         self.command("disable")
         self.assertTrue((self.home / "doppel.toml").exists())
 
+    def test_daybook_is_local_opt_in_history_for_session_start_only(self):
+        root = self.home / "AGENTS.d"
+        root.mkdir()
+        (root / "base.md").write_text("BASE", encoding="utf-8")
+        path = self.home / "daybook.md"
+        config = self.home / "doppel.toml"
+        core = '[core]\ninclude = ["base.md"]\n'
+        self.activate()
+        path.write_text("PRIVATE_NOTE", encoding="utf-8")
+        self.assertNotIn("PRIVATE_NOTE", str(self.hook()))
+        for setting in ("", "daybook = false\n"):
+            config.write_text(setting + core, encoding="utf-8")
+            self.assertNotIn("PRIVATE_NOTE", str(self.hook()))
+        config.write_text('daybook = "../other.md"\n' + core, encoding="utf-8")
+        self.command("status", success=False)
+        config.write_text("daybook = true\n" + core, encoding="utf-8")
+        status = self.command("status").stdout
+        self.assertEqual(json.loads(status)["session_daybook"], str(path))
+        self.assertNotIn("PRIVATE_NOTE", status)
+        self.assertNotIn("PRIVATE_NOTE", str(self.hook(event="SubagentStart")))
+        self.assertIn("PRIVATE_NOTE", str(self.hook()))
+        path.write_text("更新 </daybook>", encoding="utf-8-sig")
+        context = self.hook()["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("更新 &lt;/daybook&gt;", context)
+        self.assertNotIn("PRIVATE_NOTE", context)
+        self.assertEqual(context.count("</daybook>"), 1)
+
+    def test_optional_daybook_never_displaces_instructions(self):
+        root = self.home / "AGENTS.d"
+        root.mkdir()
+        (root / "core.md").write_bytes(b"x" * (module.MAX_BYTES - 500))
+        (self.home / "doppel.toml").write_text(
+            'daybook = true\n[core]\ninclude = ["core.md"]\n', encoding="utf-8"
+        )
+        self.activate()
+        path = self.home / "daybook.md"
+        plain = self.hook()
+        self.assertNotIn("systemMessage", plain)
+        self.assertIn("x" * (module.MAX_BYTES - 500), str(plain))
+        path.write_bytes(b"  \n")
+        self.assertEqual(self.hook(), plain)
+        for raw in (b"\xff", b"x" * 501, b"<" * 140):
+            path.write_bytes(raw)
+            output = self.hook()
+            self.assertIn("daybook.md", output.pop("systemMessage"))
+            self.assertEqual(output, plain)
+        path.unlink()
+        path.symlink_to(self.fallback)
+        output = self.hook()
+        self.assertIn("daybook.md", output.pop("systemMessage"))
+        self.assertEqual(output, plain)
+
     def test_invalid_plan_never_activates_or_reads_outside_the_root(self):
         root = self.home / "AGENTS.d"
         root.mkdir()
