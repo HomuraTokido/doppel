@@ -32,7 +32,7 @@ To test the published plugin instead of the local checkout:
 DOPPEL_CODEX="$(command -v codex)" DOPPEL_MARKETPLACE=approveplz/doppel python3 -m unittest discover -s tests -v
 ```
 
-CI runs unit tests on Python 3.9 and 3.13, plus integration tests against
+CI runs unit tests on Python 3.11 and 3.13, plus integration tests against
 Codex CLI 0.153.2. Formatting and lint use Ruff 0.12.12:
 
 ```sh
