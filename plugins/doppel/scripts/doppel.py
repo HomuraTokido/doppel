@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+from typing import NamedTuple
 
 
 def codex_binary():
@@ -162,6 +163,72 @@ def override_state(home):
         return "disabled"
 
 
+class Source(NamedTuple):
+    path: Path
+    max_bytes: int = MAX_BYTES
+    strip_frontmatter: bool = False
+
+
+def direct_source(entry):
+    """Only an explicit table can name a file outside AGENTS.d."""
+    name = entry.get("path")
+    limit = entry.get("max_bytes", MAX_BYTES)
+    strip = entry.get("strip_frontmatter", False)
+    if (
+        set(entry) - {"path", "max_bytes", "strip_frontmatter"}
+        or not isinstance(name, str)
+        or any(ord(c) < 32 or c in "*?" for c in name)
+        or type(limit) is not int
+        or not 0 < limit <= MAX_BYTES
+        or not isinstance(strip, bool)
+    ):
+        raise ValueError(f"Invalid source in doppel.toml: {name!r}")
+    path = Path(name)
+    if (
+        not path.is_absolute()
+        or name.replace("\\", "/").startswith("//")
+        or ":" in name[len(path.drive) :]
+        or ".." in path.parts
+        or path.suffix.lower() != ".md"
+        or (os.name == "nt" and any(s.endswith((" ", ".")) for s in path.parts))
+    ):
+        raise ValueError(f"Expected an absolute local Markdown file: {name}")
+    return Source(path, limit, strip)
+
+
+def read_source(source):
+    path = source.path
+    for part in (*reversed(path.parents), path):
+        info = part.lstat()
+        check = stat.S_ISREG if part == path else stat.S_ISDIR
+        if (
+            not check(info.st_mode)
+            or getattr(info, "st_file_attributes", 0)
+            & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise ValueError(f"Linked or unexpected source path: {part}")
+    with path.open("rb") as stream:
+        raw = stream.read(source.max_bytes + 1)
+    if len(raw) > source.max_bytes:
+        raise ValueError(f"Source exceeds {source.max_bytes} bytes: {path}")
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"Invalid UTF-8 in {path}: {error}") from error
+    if source.strip_frontmatter:
+        lines = text.splitlines(keepends=True)
+        if lines and lines[0].strip() == "---":
+            for index, line in enumerate(lines[1:], 1):
+                if line.strip() == "---":
+                    text = "".join(lines[index + 1 :]).lstrip("\r\n")
+                    break
+            else:
+                raise ValueError(f"Unclosed front matter: {path}")
+    if not text.strip() or "\0" in text:
+        raise ValueError(f"Empty or invalid Markdown source: {path}")
+    return text.encode("utf-8")
+
+
 def include_paths(root, section, label):
     if not isinstance(section, dict) or set(section) != {"include"}:
         raise ValueError(f"{label} must contain only an include list")
@@ -170,6 +237,9 @@ def include_paths(root, section, label):
         raise ValueError(f"Invalid {label}.include list")
     paths = []
     for name in names:
+        if isinstance(name, dict):
+            paths.append(direct_source(name))
+            continue
         if not isinstance(name, str) or not name.strip() or ":" in name:
             raise ValueError(f"Invalid path in {label}.include")
         item = Path(name.replace("\\", "/"))
@@ -228,20 +298,29 @@ def select_instructions(home, model, plan):
     candidates = files + [home / "AGENTS.md"] if legacy else core + files
     paths, chunks = [], []
     remaining = MAX_BYTES
-    for path in dict.fromkeys(candidates):
-        if not legacy and not path.is_file():
+    seen = set()
+    for item in candidates:
+        direct = isinstance(item, Source)
+        path = item.path if direct else item
+        if path in seen:
+            continue
+        seen.add(path)
+        if not direct and not legacy and not path.is_file():
             raise ValueError(f"Missing Markdown file: {path}")
         if chunks:
             remaining -= 2
             if remaining < 0:
                 raise ValueError("Instructions exceed 64 KiB")
-        try:
-            with path.open("rb") as stream:
-                content = stream.read(remaining + 1)
-        except FileNotFoundError:
-            if legacy:
-                continue
-            raise
+        if direct:
+            content = read_source(item)
+        else:
+            try:
+                with path.open("rb") as stream:
+                    content = stream.read(remaining + 1)
+            except FileNotFoundError:
+                if legacy:
+                    continue
+                raise
         remaining -= len(content)
         if remaining < 0:
             raise ValueError(f"Instructions exceed 64 KiB at {path}")

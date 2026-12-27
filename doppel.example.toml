@@ -1,4 +1,6 @@
-# Copy to CODEX_HOME/doppel.toml. Paths are relative to CODEX_HOME/AGENTS.d.
+# Copy to CODEX_HOME/doppel.toml. Strings are relative to CODEX_HOME/AGENTS.d.
+# An explicit table in an include list reads an absolute source on every startup.
+# Example: { path = 'D:\rules\core.md', max_bytes = 18432 }
 # Optional, SessionStart only. Reads CODEX_HOME/daybook.md as historical notes.
 # daybook = true
 

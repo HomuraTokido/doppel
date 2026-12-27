@@ -82,6 +82,135 @@ class DoppelTests(unittest.TestCase):
         self.command("disable")
         self.assertTrue((self.home / "doppel.toml").exists())
 
+    def test_mixed_includes_read_live_sources_for_each_model(self):
+        root = self.home / "AGENTS.d"
+        root.mkdir()
+        (root / "base.md").write_text("BASE", encoding="utf-8")
+        (root / "first.md").write_text("FIRST_ONLY", encoding="utf-8")
+        shared = self.home.parent / "shared rules.md"
+        source = self.home.parent / "live.md"
+        other = self.home.parent / "other.md"
+        shared_text = "---\ntitle: KEEP_ME\n---\nSHARED"
+        header = "---\ntitle: STRIP_ME\n---\n"
+        shared.write_bytes(shared_text.encode("utf-8"))
+        source.write_bytes((header + "VERSION_ONE").encode("utf-8"))
+        other.write_text("SECOND_ONLY", encoding="utf-8")
+        (self.home / "doppel.toml").write_text(
+            f'[core]\ninclude = ["base.md", {{path = {json.dumps(str(shared))}}}]\n'
+            '[models.first]\ninclude = ["first.md", '
+            f"{{path = {json.dumps(str(source))}, strip_frontmatter = true, "
+            "max_bytes = 18432}]\n"
+            f"[models.second]\ninclude = [{{path = {json.dumps(str(other))}}}]\n",
+            encoding="utf-8",
+        )
+        self.activate()
+        status = self.command("status").stdout
+        core = [str(root / "base.md"), str(shared)]
+        self.assertEqual(
+            json.loads(status)["selection"],
+            {
+                "first": core + [str(root / "first.md"), str(source)],
+                "second": core + [str(other)],
+                "other models": core,
+            },
+        )
+        for marker in ("KEEP_ME", "STRIP_ME", "VERSION_ONE", "SECOND_ONLY"):
+            self.assertNotIn(marker, status)
+
+        def check_context(model, event, *extra):
+            output = self.hook(model, event)["hookSpecificOutput"]
+            context = output["additionalContext"]
+            expected = "\n\n".join(("BASE", shared_text, *extra))
+            self.assertTrue(context.endswith(expected))
+            for marker in {
+                "STRIP_ME",
+                "DEFAULT_ONLY",
+                "FIRST_ONLY",
+                "SECOND_ONLY",
+                "VERSION_ONE",
+                "VERSION_TWO",
+                "VERSION_THREE",
+            } - set(extra):
+                self.assertNotIn(marker, context)
+
+        check_context("first", "SessionStart", "FIRST_ONLY", "VERSION_ONE")
+        source.write_bytes((header + "VERSION_TWO").encode("utf-8"))
+        check_context("first", "SessionStart", "FIRST_ONLY", "VERSION_TWO")
+        source.write_bytes((header + "VERSION_THREE").encode("utf-8"))
+        check_context("first", "SubagentStart", "FIRST_ONLY", "VERSION_THREE")
+        check_context("second", "SubagentStart", "SECOND_ONLY")
+        check_context("unknown", "SubagentStart")
+
+    def test_invalid_external_includes_prevent_activation(self):
+        root = self.home / "AGENTS.d"
+        root.mkdir()
+        (root / "source.md").write_text("COPY", encoding="utf-8")
+        source = self.home.parent / "source.md"
+        source.write_bytes(b"x")
+        directory = self.home.parent / "directory.md"
+        directory.mkdir()
+        plain = source.with_suffix(".txt")
+        plain.write_text("VALID", encoding="utf-8")
+        path = json.dumps(str(source))
+        for item in (
+            path,
+            '{path = "source.md"}',
+            '{path = ""}',
+            "{path = 42}",
+            "{strip_frontmatter = true}",
+            f"{{path = {json.dumps(str(plain))}}}",
+            f"{{path = {json.dumps(str(directory))}}}",
+            f"{{path = {json.dumps(str(directory / '..' / source.name))}}}",
+            f"{{path = {path}, unknown = true}}",
+            f"{{path = {path}, strip_frontmatter = 1}}",
+            f"{{path = {path}, max_bytes = true}}",
+            f"{{path = {path}, max_bytes = 0}}",
+        ):
+            with self.subTest(item=item):
+                (self.home / "doppel.toml").write_text(
+                    f"[core]\ninclude = [{item}]\n", encoding="utf-8"
+                )
+                with self.assertRaises((ValueError, OSError)):
+                    self.activate()
+                self.assertFalse((self.home / "AGENTS.override.md").exists())
+
+    def test_invalid_live_source_never_uses_a_local_copy(self):
+        root = self.home / "AGENTS.d"
+        root.mkdir()
+        source = self.home.parent / "source.md"
+        (root / source.name).write_text("STALE_COPY", encoding="utf-8")
+        source.write_bytes(b"VALID")
+        (self.home / "doppel.toml").write_text(
+            f"[core]\ninclude = [{{path = {json.dumps(str(source))}, "
+            "strip_frontmatter = true, max_bytes = 32}]\n",
+            encoding="utf-8",
+        )
+        self.activate()
+
+        def check_rejected():
+            result = self.command(
+                "hook",
+                {"hook_event_name": "SessionStart", "model": "first"},
+                success=False,
+            )
+            self.assertEqual(result.stdout, "")
+            self.assertNotIn("STALE_COPY", result.stderr)
+
+        for content in (b" \t\n", b"---\nkey: value\n", b"x" * 33):
+            with self.subTest(content=content):
+                source.write_bytes(content)
+                check_rejected()
+        source.unlink()
+        check_rejected()
+        with self.subTest(source="symlink"):
+            try:
+                source.symlink_to(root / source.name)
+            except OSError as error:
+                if getattr(error, "winerror", None) == 1314:
+                    self.skipTest("Creating symlinks requires Windows privileges")
+                raise
+            check_rejected()
+
     def test_daybook_is_local_opt_in_history_for_session_start_only(self):
         root = self.home / "AGENTS.d"
         root.mkdir()

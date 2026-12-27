@@ -25,7 +25,9 @@ Respect override conflicts. Do not overwrite, move, or remove another loader's
 or the user's override. Report the conflict and let the user decide.
 
 When Codex home contains `doppel.toml`, validate it with `status`. Core files
-in `AGENTS.d` load first, then the exact model's configured files. Unknown
+load first, then the exact model's configured files. Strings are relative to
+`AGENTS.d`. Explicit path tables load their absolute Markdown sources anew
+on each startup. Check the configured source if validation fails. Unknown
 models receive only core files. Without TOML, the legacy profiles for
 Astra, Sol, Luna, and Terra use `AGENTS.astra.md`, `AGENTS.sol.md`,
 `AGENTS.luna.md`, and `AGENTS.terra.md`. Missing variants use `AGENTS.md`.

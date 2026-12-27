@@ -228,17 +228,26 @@ class StockCodexTests(unittest.TestCase):
             ("version", "VERSION_ONLY"),
         ):
             (root / f"{name}.md").write_text(value, encoding="utf-8")
+        live = self.project.parent / "shared core.md"
+        live.write_text("BEFORE_ACTIVATION", encoding="utf-8")
         (self.home / "doppel.toml").write_text(
-            'daybook = true\n[core]\ninclude=["first.md","second.md"]\n'
+            'daybook = true\n[core]\ninclude=["first.md","second.md",'
+            f"{{path={json.dumps(str(live))}}}]\n"
             '[models."gpt-6.3-astra"]\ninclude=["family.md","first.md","version.md"]\n',
             encoding="utf-8",
         )
         self.approve_hooks()
         self.run_helper("enable")
         for model in ("gpt-6.3-astra", "gpt-6-astra"):
+            source = f"CURRENT_CORE_{model}_ONLY"
+            live.write_text(source, encoding="utf-8")
             note = f"DAYBOOK_FOR_{model}_ONLY"
             (self.home / "daybook.md").write_text(note, encoding="utf-8")
             text = json.dumps(self.turn(model)["input"])
+            self.assertNotIn("BEFORE_ACTIVATION", text)
+            self.assertEqual(text.count("CURRENT_CORE_"), 1)
+            self.assertLess(text.index("CORE_TWO"), text.index(source))
+            self.assertLess(text.index(source), text.index(note))
             self.assertEqual(text.count("DAYBOOK_FOR_"), 1)
             self.assertLess(text.index("CORE_TWO"), text.index(note))
             self.assertEqual(text.count("CORE_ONE"), 1)

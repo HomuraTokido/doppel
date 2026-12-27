@@ -6,9 +6,11 @@ adds configurable profiles and Windows support.
 
 ## Configure
 
-Create `AGENTS.d` in your Codex home (`~/.codex` unless `CODEX_HOME` is set).
-Place your Markdown files there and save [doppel.toml](doppel.example.toml)
-next to the directory. For example:
+Put local chapters in `AGENTS.d` in your Codex home (`~/.codex` unless `CODEX_HOME` is set).
+To keep a chapter in its original checkout, include an explicit table like
+`{ path = 'D:\rules\core.md' }` instead of a relative string. Each startup reads
+the current file. Only name files whose working copies you trust.
+Save [doppel.toml](doppel.example.toml) in your Codex home. For example:
 
 ```toml
 [core]

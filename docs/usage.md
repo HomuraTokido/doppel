@@ -55,10 +55,32 @@ a local checkout. Set `DOPPEL_CODEX` to use a specific Codex executable.
 
 With `doppel.toml` in Codex home, `[core]` requires a nonempty include list.
 Optional `[models."exact-model-id"]` sections append their files in order.
-Quote dotted IDs. Paths are relative to `AGENTS.d` in Codex home.
-Use UTF-8 Markdown. Absolute paths, parent traversal, links resolving
-outside that directory and unknown settings are rejected. The first occurrence
-of a resolved path wins. The config and each combined selection (including
+Quote dotted IDs. String entries stay relative to `AGENTS.d` in Codex home.
+They reject absolute names, parent traversal and links resolving outside the directory.
+
+Starting with 0.6, an explicit table names one trusted Markdown source by its
+absolute local path. You can mix both forms in core and model lists.
+
+```toml
+[core]
+include = [
+    "local.md",
+    { path = 'D:\rules\core.md', max_bytes = 18432 },
+    { path = 'D:\rules\tools.md', strip_frontmatter = true },
+]
+```
+
+Use native absolute paths (e.g. `/home/me/rules/core.md` on Linux). There is no
+variable expansion or directory scan. Each SessionStart and SubagentStart reads
+the selected working files anew, including uncommitted changes. Existing contexts
+keep their previous instructions. Only use sources you trust as global instructions.
+Source files must be nonempty UTF-8 Markdown without symlinks, Windows reparse
+points or UNC paths. Optional `max_bytes` bounds the raw file (1–65536, default
+65536). Optional `strip_frontmatter = true` removes a leading block delimited
+by lines containing `---` and any blank lines immediately after it. A missing,
+invalid or oversized source fails selection, with no fallback to a local copy.
+
+The first occurrence of a resolved path wins. The config and each combined selection (including
 blank line separators) have separate 64 KiB limits. Run `status` to validate
 all selections before activation. A broken selection fails explicitly.
 
